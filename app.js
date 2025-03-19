@@ -251,7 +251,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   res.writeHead(200, { 'Content-Type': 'application/json' });
-  res.end(JSON.stringify(result, null, 2));
+  res.end(JSON.stringify(result));
 });
 
 // Start server
