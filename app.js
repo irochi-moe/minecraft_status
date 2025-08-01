@@ -166,7 +166,7 @@ function fetchStatus(host, port, timeoutMs = 5000) {
           pingStartTime = Date.now();
           sendPing(socket, pingStartTime);
 
-        // Pong
+          // Pong
         } else if (packetId === 0x01) {
           const roundTrip = Date.now() - pingStartTime;
           socket.end();
@@ -229,7 +229,21 @@ const server = http.createServer(async (req, res) => {
   const path = req.url.replace(/^\/+|\/+$/g, '');
   if (!path) {
     res.writeHead(400, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify({ error: 'Please specify a hostname or hostname:port.' }));
+    return res.end(JSON.stringify({
+      error: 'Please specify a hostname or hostname:port.',
+      usage: {
+        examples: [
+          'http://localhost:3000/hypixel.net',
+          'http://localhost:3000/play.mineplex.com',
+          'http://localhost:3000/localhost:25565',
+          'http://localhost:3000/192.168.1.100:25566'
+        ],
+        notes: [
+          'If no port is specified, the API will try to resolve SRV records first',
+          'If no SRV record is found, default port 25565 will be used'
+        ]
+      }
+    }));
   }
 
   let [hostParam, portParam] = path.split(':');
