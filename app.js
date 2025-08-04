@@ -250,30 +250,22 @@ function fetchBedrockStatus(host, port, timeoutMs = 5000) {
       socket.close();
 
       if (msg.length < 35) {
-        return resolve(buildErrorResult(host, port, true, {
-          code: 'INVALID_RESPONSE'
-        }));
+        return resolve(buildErrorResult(host, port, true, { code: 'INVALID_RESPONSE' }));
       }
 
       try {
-        // Skip packet ID (1 byte) and timestamp (8 bytes) and server GUID (8 bytes)
         let offset = 17;
 
-        // Skip magic (16 bytes)
         offset += 16;
 
-        // Read string length (2 bytes, big endian)
         const stringLength = msg.readUInt16BE(offset);
         offset += 2;
 
-        // Read the info string
         const infoString = msg.slice(offset, offset + stringLength).toString('utf8');
         const parts = infoString.split(';');
 
         if (parts.length < 6) {
-          return resolve(buildErrorResult(host, port, true, {
-            code: 'INVALID_FORMAT'
-          }));
+          return resolve(buildErrorResult(host, port, true, { code: 'INVALID_FORMAT' }));
         }
 
         const ping = Date.now() - startTime;
@@ -285,15 +277,15 @@ function fetchBedrockStatus(host, port, timeoutMs = 5000) {
           ping,
           version: {
             name: parts[3] || 'Unknown',
-            protocol: parseInt(parts[4]) || 0
+            protocol: parseInt(parts[2]) || 0
           },
           players: {
-            online: parseInt(parts[5]) || 0,
-            max: parseInt(parts[6]) || 0
+            online: parseInt(parts[4]) || 0,
+            max: parseInt(parts[5]) || 0
           },
-          motd: removeMinecraftColorCodes(parts[1] || ''),
+          motd: removeMinecraftColorCodes((parts[1] || '') + (parts[7] ? ' ' + parts[7] : '')),
           gamemode: parts[8] || null,
-          serverId: parts[7] || null
+          serverId: parts[6] || null
         });
       } catch (err) {
         resolve(buildErrorResult(host, port, true, err));
