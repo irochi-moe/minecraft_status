@@ -1,10 +1,12 @@
 const http = require('http');
 const dns = require('dns');
 const net = require('net');
+const dgram = require('dgram');
 
 // Config
 const HTTP_PORT = 3000;
 const DEFAULT_MC_PORT = 25565;
+const DEFAULT_BEDROCK_PORT = 19132;
 const DEFAULT_PROTOCOL_VERSION = 47;
 
 // Utility: Remove Minecraft color codes
@@ -97,9 +99,10 @@ function readNextPacket(buffer) {
 }
 
 // Build error object
-function buildErrorResult(host, port, err = {}) {
+function buildErrorResult(host, port, bedrock = false, err = {}) {
   return {
     online: false,
+    bedrock,
     errno: err.errno ?? null,
     code: err.code ?? null,
     syscall: err.syscall ?? null,
@@ -108,8 +111,8 @@ function buildErrorResult(host, port, err = {}) {
   };
 }
 
-// Fetch MC status via modern ping
-function fetchStatus(host, port, timeoutMs = 5000) {
+// Fetch Java Edition status
+function fetchJavaStatus(host, port, timeoutMs = 5000) {
   return new Promise((resolve) => {
     const socket = net.createConnection(port, host);
     socket.setNoDelay(true);
@@ -124,7 +127,7 @@ function fetchStatus(host, port, timeoutMs = 5000) {
         sendHandshakeAndRequest(socket, host, port);
       } catch (err) {
         socket.end();
-        return resolve(buildErrorResult(host, port, err));
+        return resolve(buildErrorResult(host, port, false, err));
       }
     });
 
@@ -142,7 +145,6 @@ function fetchStatus(host, port, timeoutMs = 5000) {
           shift += 7;
         } while (b & 0x80);
 
-        // Status Response
         if (packetId === 0x00) {
           let strLen = 0, strShift = 0;
           do {
@@ -160,19 +162,19 @@ function fetchStatus(host, port, timeoutMs = 5000) {
             tempStatus = JSON.parse(jsonString);
           } catch (err) {
             socket.end();
-            return resolve(buildErrorResult(host, port, err));
+            return resolve(buildErrorResult(host, port, false, err));
           }
 
           pingStartTime = Date.now();
           sendPing(socket, pingStartTime);
 
-          // Pong
         } else if (packetId === 0x01) {
           const roundTrip = Date.now() - pingStartTime;
           socket.end();
           if (!tempStatus) {
             return resolve({
               online: false,
+              bedrock: false,
               errno: null,
               code: 'NOSTATUS',
               syscall: 'socket',
@@ -184,6 +186,7 @@ function fetchStatus(host, port, timeoutMs = 5000) {
           const rawMOTD = parseDescription(tempStatus.description);
           return resolve({
             online: true,
+            bedrock: false,
             srv: null,
             ping: roundTrip,
             version: tempStatus.version || null,
@@ -199,6 +202,7 @@ function fetchStatus(host, port, timeoutMs = 5000) {
       socket.end();
       return resolve({
         online: false,
+        bedrock: false,
         errno: null,
         code: 'ETIMEDOUT',
         syscall: 'connect',
@@ -209,9 +213,120 @@ function fetchStatus(host, port, timeoutMs = 5000) {
 
     socket.on('error', (err) => {
       socket.end();
-      return resolve(buildErrorResult(host, port, err));
+      return resolve(buildErrorResult(host, port, false, err));
     });
   });
+}
+
+// Fetch Bedrock Edition status
+function fetchBedrockStatus(host, port, timeoutMs = 5000) {
+  return new Promise((resolve) => {
+    const socket = dgram.createSocket('udp4');
+    const startTime = Date.now();
+
+    const pingPacket = Buffer.from([
+      0x01,
+      ...Buffer.from([0, 0, 0, 0, 0, 0, 0, 0]),
+      0x00, 0xff, 0xff, 0x00, 0xfe, 0xfe, 0xfe, 0xfe,
+      0xfd, 0xfd, 0xfd, 0xfd, 0x12, 0x34, 0x56, 0x78,
+      ...Buffer.from([0, 0, 0, 0, 0, 0, 0, 0])
+    ]);
+
+    const timeout = setTimeout(() => {
+      socket.close();
+      resolve({
+        online: false,
+        bedrock: true,
+        errno: null,
+        code: 'ETIMEDOUT',
+        syscall: 'connect',
+        host,
+        port,
+      });
+    }, timeoutMs);
+
+    socket.on('message', (msg) => {
+      clearTimeout(timeout);
+      socket.close();
+
+      if (msg.length < 35) {
+        return resolve(buildErrorResult(host, port, true, {
+          code: 'INVALID_RESPONSE'
+        }));
+      }
+
+      try {
+        // Skip packet ID (1 byte) and timestamp (8 bytes) and server GUID (8 bytes)
+        let offset = 17;
+
+        // Skip magic (16 bytes)
+        offset += 16;
+
+        // Read string length (2 bytes, big endian)
+        const stringLength = msg.readUInt16BE(offset);
+        offset += 2;
+
+        // Read the info string
+        const infoString = msg.slice(offset, offset + stringLength).toString('utf8');
+        const parts = infoString.split(';');
+
+        if (parts.length < 6) {
+          return resolve(buildErrorResult(host, port, true, {
+            code: 'INVALID_FORMAT'
+          }));
+        }
+
+        const ping = Date.now() - startTime;
+
+        resolve({
+          online: true,
+          bedrock: true,
+          srv: null,
+          ping,
+          version: {
+            name: parts[3] || 'Unknown',
+            protocol: parseInt(parts[4]) || 0
+          },
+          players: {
+            online: parseInt(parts[5]) || 0,
+            max: parseInt(parts[6]) || 0
+          },
+          motd: removeMinecraftColorCodes(parts[1] || ''),
+          gamemode: parts[8] || null,
+          serverId: parts[7] || null
+        });
+      } catch (err) {
+        resolve(buildErrorResult(host, port, true, err));
+      }
+    });
+
+    socket.on('error', (err) => {
+      clearTimeout(timeout);
+      socket.close();
+      resolve(buildErrorResult(host, port, true, err));
+    });
+
+    socket.send(pingPacket, port, host);
+  });
+}
+
+async function fetchStatus(host, port) {
+  const isBedrockPort = port === DEFAULT_BEDROCK_PORT;
+
+  if (isBedrockPort) {
+    const bedrockResult = await fetchBedrockStatus(host, port);
+    if (bedrockResult.online) return bedrockResult;
+
+    const javaResult = await fetchJavaStatus(host, port);
+    return javaResult.online ? javaResult : bedrockResult;
+  } else {
+    const javaResult = await fetchJavaStatus(host, port);
+    if (javaResult.online) return javaResult;
+
+    const bedrockPort = port === DEFAULT_MC_PORT ? DEFAULT_BEDROCK_PORT : port;
+    const bedrockResult = await fetchBedrockStatus(host, bedrockPort);
+    return bedrockResult.online ? bedrockResult : javaResult;
+  }
 }
 
 // Try SRV record if no port specified
@@ -227,6 +342,7 @@ function resolveMinecraftSRV(host) {
 // HTTP server
 const server = http.createServer(async (req, res) => {
   const path = req.url.replace(/^\/+|\/+$/g, '');
+
   if (!path) {
     res.writeHead(400, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({
@@ -236,11 +352,12 @@ const server = http.createServer(async (req, res) => {
           'http://localhost:3000/hypixel.net',
           'http://localhost:3000/play.mineplex.com',
           'http://localhost:3000/localhost:25565',
-          'http://localhost:3000/192.168.1.100:25566'
+          'http://localhost:3000/bedrock.server.com:19132'
         ],
         notes: [
-          'If no port is specified, the API will try to resolve SRV records first',
-          'If no SRV record is found, default port 25565 will be used'
+          'Automatically tries both Java and Bedrock editions',
+          'If no port is specified, tries SRV records first, then defaults to 25565',
+          'Returns bedrock: true/false to indicate which edition responded'
         ]
       }
     }));
