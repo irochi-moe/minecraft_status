@@ -1,49 +1,8 @@
-.gradle/
-build/
-
-# Eclipse stuff
-.classpath
-.project
-.settings/
-
-# VSCode stuff
-.vscode/
-
-# netbeans
-nbproject/
-nbactions.xml
-
-# vim
-.*.sw[a-p]
-
-# various other potential build files
-bin/
-dist/
-manifest.mf
-
-# Mac filesystem dust
-.DS_Store/
-.DS_Store
-
-# intellij
-*.iml
-*.ipr
-*.iws
-.idea/
-out/
-
-# JetBrains Fleet
-.fleet/
-
-# Linux temp files
-*~
-
-# other stuff
-run/
-logs/
-
-!gradle/wrapper/gradle-wrapper.jar
-
-# Node / Vercel
 node_modules/
 .vercel
+.DS_Store
+.idea/
+.vscode/
+.fleet/
+.*.sw[a-p]
+*~
