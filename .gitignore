@@ -43,3 +43,7 @@ run/
 logs/
 
 !gradle/wrapper/gradle-wrapper.jar
+
+# Node / Vercel
+node_modules/
+.vercel
