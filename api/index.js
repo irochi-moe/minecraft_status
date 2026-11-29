@@ -112,7 +112,8 @@ function fetchJavaStatus(target, signal) {
     socket.on('data', (chunk) => {
       buffer = Buffer.concat([buffer, chunk]);
       const len = decodeVarInt(buffer);
-      if (buffer.length > 1024 * 1024 || len?.value < 0) return finish(status ?? { code: 'INVALID_RESPONSE' });
+      // No real server sends more (vanilla clients reject over 32767 chars); larger replies only burn transfer quota
+      if (buffer.length > 128 * 1024 || len?.value < 0) return finish(status ?? { code: 'INVALID_RESPONSE' });
       if (!len || buffer.length < len.bytesRead + len.value) return;
       const packet = buffer.subarray(len.bytesRead, len.bytesRead + len.value);
       buffer = buffer.subarray(len.bytesRead + len.value);

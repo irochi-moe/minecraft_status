@@ -153,12 +153,19 @@ test('negative VarInt length fails instead of looping forever', async (t) => {
 });
 
 test('oversized responses and unexpected packet ids are INVALID_RESPONSE', async (t) => {
-  const oversized = Buffer.concat([varInt(2 * 1024 * 1024), Buffer.alloc(1024 * 1024 + 1)]);
+  // Over the vanilla client's limit of 32767 chars (at most ~96 KB of UTF-8)
+  const oversized = statusPacket(JSON.stringify({ favicon: 'x'.repeat(200 * 1024) }));
   for (const reply of [oversized, frame(Buffer.from([0x01, 0x00]))]) {
     const port = await javaServer(t, (socket) => socket.once('data', () => socket.write(reply)));
     const result = await fetchStatus(at(port), nowhere, deadline());
     assert.equal(result.code, 'INVALID_RESPONSE');
   }
+});
+
+test('the largest status the vanilla client accepts is still read', async (t) => {
+  const port = await javaServer(t, answerStatus(JSON.stringify({ favicon: '한'.repeat(32700) })));
+  const result = await fetchStatus(at(port), nowhere, deadline());
+  assert.equal(result.online, true);
 });
 
 test('an offline host fails fast instead of waiting for the deadline', async () => {
